@@ -566,7 +566,11 @@ impl MPVPage {
 
     fn resume_danmaku_after_seek(&self, time_millis: f64) {
         let imp = self.imp();
+        if !self.has_danmaku() {
+            return;
+        }
         self.sync_danmaku_position(time_millis);
+        imp.danmakw.set_visible(true);
 
         if !self.paused() {
             imp.danmakw.start_rendering();
@@ -730,10 +734,15 @@ impl MPVPage {
     fn update_danmaku_rendering(&self, enabled: bool) {
         let imp = self.imp();
         let ready = enabled && self.has_danmaku() && imp.file_loaded.get();
-        imp.danmakw.set_visible(ready);
+        imp.danmakw.set_visible(ready && !imp.seeking.get());
         if !ready {
             imp.danmaku_sync.reset();
             imp.danmakw.stop_rendering();
+            return;
+        }
+        if imp.seeking.get() {
+            imp.danmaku_sync.begin_seek();
+            imp.danmakw.set_paused(true);
             return;
         }
         self.sync_danmaku_position(imp.last_playback_position.get() * 1000.0);
@@ -1257,7 +1266,12 @@ impl MPVPage {
                             obj.update_seeking(false, time_millis);
                             if was_seeking {
                                 obj.handle_callback(BackType::Back);
-                                obj.notify_seeked((time_millis / 1000.0) as i64);
+                                let position = if time_millis.is_finite() {
+                                    time_millis / 1000.0
+                                } else {
+                                    obj.imp().last_playback_position.get()
+                                };
+                                obj.notify_seeked(position as i64);
                             }
                         }
                         ListenEvent::Eof(value) => {
@@ -1296,7 +1310,7 @@ impl MPVPage {
                             obj.on_cache_time_update(value);
                         }
                         ListenEvent::TimePos(value) => {
-                            obj.scale_cb(value);
+                            obj.scale_cb(value).await;
                         }
                         ListenEvent::ChapterList(value) => {
                             obj.on_chapter_list(value);
@@ -1335,6 +1349,7 @@ impl MPVPage {
 
     fn speed_cb(&self, value: f64) {
         let imp = self.imp();
+        imp.danmakw.set_playback_rate(value);
         imp.playback_speed_adj.set_value(value);
         imp.playback_speed_button_content
             .set_label(&format!("{value:.2}x"));
@@ -1356,20 +1371,36 @@ impl MPVPage {
         self.notify_volume_changed(value / 100.0);
     }
 
-    fn scale_cb(&self, value: i64) {
+    async fn scale_cb(&self, value: i64) {
+        let value = value as f64;
         let imp = self.imp();
-        imp.video.update_position(value as f64);
-        imp.last_playback_position.set(value as f64);
+        imp.video.update_position(value);
+        imp.last_playback_position.set(value);
         if !imp.video_scale.is_dragging() {
-            imp.video_scale.set_value(value as f64);
+            imp.video_scale.set_value(value);
         }
-        self.update_skip_segment_button(value as f64);
+        self.update_skip_segment_button(value);
 
-        if let Some(time_millis) = imp
-            .danmaku_sync
-            .observe_position(value as f64 * 1000.0, imp.seeking.get())
+        if imp.file_loaded.get()
+            && imp.danmaku_popover_content.enabled()
+            && !imp.seeking.get()
+            && self.has_danmaku()
         {
-            self.resume_danmaku_after_seek(time_millis);
+            let generation = imp.danmaku_generation.get();
+            let position = imp.video.player().position().await;
+            // The event is rounded. An exact sample far from it belongs to a newer seek.
+            if generation != imp.danmaku_generation.get()
+                || !position.is_finite()
+                || (position - value).abs() > 1.5
+            {
+                return;
+            }
+            let time_millis = position * 1000.0;
+            if let Some(position) = imp.danmaku_sync.observe_position(time_millis, false) {
+                self.resume_danmaku_after_seek(position);
+            } else {
+                imp.danmakw.sync_playback_position(time_millis);
+            }
         }
     }
 
@@ -1423,9 +1454,7 @@ impl MPVPage {
         imp.file_loaded.set(true);
         imp.media_source_fallback.take();
 
-        if imp.danmaku_popover_content.enabled() && self.has_danmaku() {
-            imp.danmakw.set_visible(true);
-        }
+        self.update_danmaku_rendering(imp.danmaku_popover_content.enabled());
 
         if let Some(suburl) = imp.suburl.borrow().as_ref() {
             imp.video.add_sub(suburl);
@@ -1450,6 +1479,7 @@ impl MPVPage {
                 imp.danmaku_sync.begin_seek();
             }
             imp.danmakw.set_paused(true);
+            imp.danmakw.set_visible(false);
             return;
         }
 

@@ -52,6 +52,7 @@ mod imp {
 
         pub renderer: RefCell<DanmakwRenderer>,
         pub clock: RefCell<Option<DanmakuClock>>,
+        playback_rate: Cell<f64>,
         pub tick_callback_id: RefCell<Option<TickCallbackId>>,
         pub pending_seek: Cell<Option<f64>>,
         pub allocation: Cell<(i32, i32)>,
@@ -69,6 +70,7 @@ mod imp {
                 shadow_offset: Cell::new(1.0),
                 renderer: Default::default(),
                 clock: Default::default(),
+                playback_rate: Cell::new(1.0),
                 tick_callback_id: Default::default(),
                 pending_seek: Default::default(),
                 allocation: Default::default(),
@@ -131,7 +133,7 @@ mod imp {
             if let Some(c) = clock.as_mut() {
                 c.resume();
             } else {
-                *clock = Some(DanmakuClock::new(self.speed_factor.get()));
+                *clock = Some(DanmakuClock::new(self.playback_rate.get()));
             }
         }
 
@@ -144,8 +146,12 @@ mod imp {
         fn set_speed_factor(&self, v: f64) {
             self.speed_factor.set(v);
             self.renderer.borrow_mut().speed_factor = v;
+        }
+
+        pub fn set_playback_rate(&self, rate: f64) {
+            self.playback_rate.set(rate);
             if let Some(clock) = self.clock.borrow_mut().as_mut() {
-                clock.set_speed_factor(v);
+                clock.set_speed_factor(rate);
             }
         }
 
@@ -244,6 +250,9 @@ impl Danmakw {
 
     pub fn start_rendering(&self) {
         self.start_clock();
+        if self.imp().tick_callback_id.borrow().is_some() {
+            return;
+        }
         let id = self.add_tick_callback(Self::cb);
         self.imp().tick_callback_id.replace(Some(id));
     }
@@ -260,6 +269,25 @@ impl Danmakw {
 
     pub fn pause_clock(&self) {
         self.imp().pause_clock();
+    }
+
+    pub fn set_playback_rate(&self, rate: f64) {
+        if rate.is_finite() && rate > 0.0 {
+            self.imp().set_playback_rate(rate);
+        }
+    }
+
+    pub fn sync_playback_position(&self, time_millis: f64) {
+        const MAX_DRIFT_MS: f64 = 350.0;
+        if !time_millis.is_finite() || time_millis < 0.0 {
+            return;
+        }
+        let drifted = self.imp().clock.borrow().as_ref().is_some_and(|clock| {
+            (clock.time_milis() - time_millis).abs() > MAX_DRIFT_MS
+        });
+        if drifted {
+            self.preroll_seek(time_millis);
+        }
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -321,5 +349,25 @@ impl Danmakw {
 
         self.queue_draw();
         glib::ControlFlow::Continue
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_speed_does_not_change_the_playback_clock() {
+        gtk::test_synced(|| {
+            let widget = Danmakw::new();
+            widget.set_playback_rate(2.0);
+            widget.start_clock();
+            widget.set_speed_factor(0.5);
+            let now = glib::monotonic_time();
+            let clock = widget.imp().clock.borrow();
+            let clock = clock.as_ref().unwrap();
+            let elapsed = clock.time_milis_at(now + 1_000_000) - clock.time_milis_at(now);
+            assert!((elapsed - 2_000.0).abs() < 0.001);
+        });
     }
 }

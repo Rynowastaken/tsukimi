@@ -217,7 +217,7 @@ impl DanmakwRenderer {
     fn add_scroll_danmaku(
         &mut self, visual: DanmakuVisual, text_width: f32, width: f32, danmaku: Danmaku,
     ) {
-        let velocity_x = -(width + text_width) / SCROLL_DURATION_MS * self.speed_factor as f32;
+        let velocity_x = -(width + text_width) / SCROLL_DURATION_MS;
 
         let reach_edge_time = width / velocity_x.abs();
         let spacing = self.spacing;
@@ -281,7 +281,9 @@ impl DanmakwRenderer {
     pub fn rebuild_visible_state_at(
         &mut self, context: &Context, screen_width: f32, time_milis: f64,
     ) {
-        let preroll_ms = SCROLL_DURATION_MS.max(CENTER_DURATION_MS) as f64;
+        let time_milis = time_milis.max(0.0);
+        let scroll_duration = f64::from(SCROLL_DURATION_MS) / self.speed_factor.max(0.1);
+        let preroll_ms = scroll_duration.max(f64::from(CENTER_DURATION_MS));
         let start_time = (time_milis - preroll_ms).max(0.0);
 
         self.scroll_danmaku.clear();
@@ -357,15 +359,19 @@ impl DanmakwRenderer {
     }
 
     pub fn update(&mut self, context: &Context, screen_width: f32, time_milis: f64) {
+        let time_milis = time_milis.max(0.0);
         let delta_time = (time_milis - self.last_time) as f32;
+        if delta_time.abs() > RESET_DELTA_MS {
+            if self.danmaku_queue.is_empty() {
+                self.last_time = time_milis;
+            } else {
+                self.rebuild_visible_state_at(context, screen_width, time_milis);
+            }
+            return;
+        }
         self.last_time = time_milis;
 
         self.bake_pending(time_milis, false);
-
-        if delta_time.abs() > RESET_DELTA_MS {
-            self.danmaku_queue.reset_time(time_milis);
-            return;
-        }
 
         let mut danmaku_queue = std::mem::take(&mut self.danmaku_queue);
         for next_danmaku in danmaku_queue.pop_to_time_iter(time_milis) {
@@ -373,7 +379,7 @@ impl DanmakwRenderer {
         }
         self.danmaku_queue = danmaku_queue;
 
-        let speed = self.speed_factor as f32;
+        let speed = self.speed_factor.max(0.1) as f32;
         for text in self.scroll_danmaku.iter_mut() {
             text.x += text.velocity_x * delta_time * speed;
         }
@@ -513,4 +519,73 @@ impl DanmakwRenderer {
     pub fn bottom_center_max_rows(&self) -> usize {
         self.bottom_center_tracker.max_rows()
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use gtk::prelude::*;
+
+    use super::*;
+
+    #[test]
+    fn rebuilding_after_a_jump_replaces_old_comments_and_keeps_time_zero() {
+        gtk::test_synced(|| {
+            let context = gtk::Label::new(None).pango_context();
+            let mut renderer = DanmakwRenderer::new();
+            let comment = |start, content: &str| Danmaku {
+                start,
+                content: content.to_owned(),
+                color: Color::default(),
+                mode: DanmakuMode::TopCenter,
+            };
+            renderer.danmaku_queue.init(
+                vec![comment(0.0, "opening"), comment(423_000.0, "dart scene")],
+                0.0,
+            );
+
+            renderer.update(&context, 1280.0, 100.0);
+            assert_eq!(renderer.top_center_danmaku[0].danmaku.content, "opening");
+
+            renderer.update(&context, 1280.0, 424_000.0);
+            assert_eq!(renderer.top_center_danmaku.len(), 1);
+            assert_eq!(renderer.top_center_danmaku[0].danmaku.content, "dart scene");
+
+            renderer.rebuild_visible_state_at(&context, 1280.0, 0.0);
+            assert_eq!(renderer.top_center_danmaku.len(), 1);
+            assert_eq!(renderer.top_center_danmaku[0].danmaku.content, "opening");
+        });
+    }
+
+    #[test]
+    fn slow_scrolling_keeps_the_same_comment_after_seeking() {
+        gtk::test_synced(|| {
+            let context = gtk::Label::new(None).pango_context();
+            let mut renderer = DanmakwRenderer::new();
+            renderer.speed_factor = 0.5;
+            renderer.danmaku_queue.init(
+                vec![Danmaku {
+                    start: 0.0,
+                    content: "slow comment".into(),
+                    color: Color::default(),
+                    mode: DanmakuMode::Scroll,
+                }],
+                0.0,
+            );
+            renderer.rebuild_visible_state_at(&context, 1280.0, 0.0);
+            for time in (50..=15_000).step_by(50) {
+                renderer.update(&context, 1280.0, f64::from(time));
+            }
+            let x = renderer.scroll_danmaku[0].x;
+
+            renderer.rebuild_visible_state_at(&context, 1280.0, 15_000.0);
+            assert_eq!(renderer.scroll_danmaku.len(), 1);
+            assert!((renderer.scroll_danmaku[0].x - x).abs() < 0.1);
+
+            for time in (15_050..=20_100).step_by(50) {
+                renderer.update(&context, 1280.0, f64::from(time));
+            }
+            assert!(renderer.scroll_danmaku.is_empty());
+        });
+    }
+
 }

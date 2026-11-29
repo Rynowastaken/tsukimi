@@ -583,7 +583,9 @@ impl MutsumiPlayer {
             return;
         }
 
-        self.imp().danmakw.preroll_seek(time_millis);
+        if time_millis.is_finite() && time_millis >= 0.0 {
+            self.imp().danmakw.preroll_seek(time_millis);
+        }
 
         if !self.paused() {
             self.imp().danmakw.set_paused(false);
@@ -615,6 +617,7 @@ impl MutsumiPlayer {
 
     fn on_speed_update(&self, value: f64) {
         let imp = self.imp();
+        imp.danmakw.set_playback_rate(value);
         imp.playback_speed_button_content
             .set_label(&format!("{value:.2}x"));
         imp.playback_speed_indicator
@@ -1192,7 +1195,7 @@ impl MutsumiPlayer {
     pub fn begin_live_danmaku(&self) {
         self.next_danmaku_generation();
         let imp = self.imp();
-        imp.danmakw.clear_danmaku();
+        imp.danmakw.load_danmaku(Vec::new());
         imp.danmaku_source.set(DanmakuSource::Live);
         imp.danmaku_loading_source.set(DanmakuSource::None);
         imp.danmaku_attribution.replace(None);

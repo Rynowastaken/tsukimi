@@ -395,8 +395,7 @@ impl SendMpv {
                     "paused-for-cache" => {
                         if let PropertyData::Flag(pause) = change {
                             let seeking = self.get_property::<bool>("seeking").unwrap_or(false);
-                            let time_millis =
-                                self.get_property::<f64>("audio-pts").unwrap_or(0.0) * 1000.0;
+                            let time_millis = self.playback_position_millis();
                             let _ = MPV_EVENT_CHANNEL
                                 .tx
                                 .send(ListenEvent::PausedForCache(pause || seeking, time_millis));
@@ -405,11 +404,11 @@ impl SendMpv {
                     _ => {}
                 },
                 Event::Seek { .. } => {
-                    let time_millis = self.get_property::<f64>("audio-pts").unwrap_or(0.0) * 1000.0;
+                    let time_millis = self.playback_position_millis();
                     let _ = MPV_EVENT_CHANNEL.tx.send(ListenEvent::Seek(time_millis));
                 }
                 Event::PlaybackRestart { .. } => {
-                    let time_millis = self.get_property::<f64>("audio-pts").unwrap_or(0.0) * 1000.0;
+                    let time_millis = self.playback_position_millis();
                     let _ = MPV_EVENT_CHANNEL
                         .tx
                         .send(ListenEvent::PlaybackRestart(time_millis));
@@ -445,6 +444,10 @@ impl SendMpv {
         }
 
         true
+    }
+
+    fn playback_position_millis(&self) -> f64 {
+        self.get_property::<f64>("time-pos").unwrap_or(f64::NAN) * 1000.0
     }
 
     fn get_property_value(
