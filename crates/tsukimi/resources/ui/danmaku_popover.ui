@@ -31,6 +31,7 @@
                         </child>
                         <child>
                           <object class="AdwActionRow" id="danmaku_status_row">
+                            <property name="use-markup">false</property>
                             <property name="subtitle" translatable="yes">Disabled</property>
                             <property name="subtitle-lines">2</property>
                             <property name="subtitle-selectable">True</property>
@@ -68,6 +69,21 @@
                     </child>
                     <child>
                       <object class="AdwPreferencesGroup">
+                        <child>
+                          <object class="AdwButtonRow" id="load_local_file_button">
+                            <property name="start-icon-name">document-open-symbolic</property>
+                            <property name="title" translatable="yes">Load Danmaku File</property>
+                            <signal name="activated" handler="on_load_local_file" swapped="yes"/>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwButtonRow" id="clear_local_file_button">
+                            <property name="visible">false</property>
+                            <property name="start-icon-name">cross-small-symbolic</property>
+                            <property name="title" translatable="yes">Clear Local File</property>
+                            <signal name="activated" handler="on_clear_local_file" swapped="yes"/>
+                          </object>
+                        </child>
                         <child>
                           <object class="AdwButtonRow" id="manual_search_button">
                             <property name="sensitive">false</property>

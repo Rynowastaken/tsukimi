@@ -33,7 +33,7 @@ pub fn parse_bilibili_xml(xml_content: &str) -> Result<Vec<Danmaku>, ParseError>
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if e.name().as_ref() == b"d" => {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == b"d" => {
                 let p_attr_result = e
                     .attributes()
                     .find(|attr| attr.as_ref().is_ok_and(|a| a.key.as_ref() == b"p"))
