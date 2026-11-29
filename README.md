@@ -76,6 +76,10 @@ sudo emerge --ask media-video/tsukimi
 ## MPV Config
 [MPV-manual#files](https://mpv.io/manual/master/#files)
 
+## Local Danmaku
+
+While a video is open, choose **Danmaku → Load Danmaku File** and select a Bilibili XML file. Tsukimi uses the file’s timestamps for the current video. Choose **Clear Local File** to return to online matching when it is available.
+
 ## Contributing
 Please follow the [contribution guide](./CONTRIBUTING.md) to learn how to
 start contributing to Tsukimi.

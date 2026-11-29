@@ -49,8 +49,12 @@ impl DanmakuQueue {
         self.next_index = self.partition_index(time);
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.all_queue.is_empty()
+    }
+
     fn partition_index(&self, time: f64) -> usize {
         self.all_queue
-            .partition_point(|danmaku| danmaku.start <= time)
+            .partition_point(|danmaku| danmaku.start < time)
     }
 }

@@ -1,5 +1,19 @@
 use dandanapi_client::CommentData;
+use gettextrs::gettext;
 use mutsumi::*;
+
+pub(super) fn parse_local_danmaku(bytes: &[u8]) -> anyhow::Result<Vec<Danmaku>> {
+    let mut comments = parse_bilibili_xml(std::str::from_utf8(bytes)?)?;
+    comments.retain(|comment| {
+        comment.start.is_finite() && comment.start >= 0.0 && !comment.content.trim().is_empty()
+    });
+    anyhow::ensure!(
+        !comments.is_empty(),
+        "{}",
+        gettext("No playable danmaku found in the file")
+    );
+    Ok(comments)
+}
 
 pub trait DanmakuExt {
     fn into_danmaku(self) -> Danmaku;
@@ -94,5 +108,38 @@ mod tests {
         }
         .into_danmaku();
         assert_eq!(bottom.mode, DanmakuMode::BottomCenter);
+    }
+
+    #[test]
+    fn imports_local_bilibili_timestamps_colors_and_display_modes() {
+        let xml = r#"<i>
+            <d p="10,1,25,16777215,0,0,0,4"/>
+            <d p="12.5,1,25,16777215,0,0,0,1">A &amp; B</d>
+            <d p="20.25,5,25,16711680,0,0,0,2">自定义弹幕</d>
+            <d p="32,4,25,255,0,0,0,3">Bottom</d>
+        </i>"#;
+        let comments = parse_local_danmaku(xml.as_bytes()).unwrap();
+        assert_eq!(comments.len(), 3);
+        assert_eq!(comments[0].start, 12_500.0);
+        assert_eq!(comments[0].content, "A & B");
+        assert_eq!(comments[0].mode, DanmakuMode::Scroll);
+        assert_eq!(comments[1].start, 20_250.0);
+        assert_eq!(comments[1].content, "自定义弹幕");
+        assert_eq!(comments[1].color.r, 255);
+        assert_eq!(comments[1].mode, DanmakuMode::TopCenter);
+        assert_eq!(comments[2].mode, DanmakuMode::BottomCenter);
+    }
+
+    #[test]
+    fn rejects_files_with_no_playable_comments() {
+        for xml in [
+            "",
+            "<i/>",
+            r#"<i><d p="1,1,25,16777215,0,0,0,1">unfinished"#,
+            r#"<i><d p="NaN,1,25,16777215,0,0,0,1">discard</d></i>"#,
+        ] {
+            assert!(parse_local_danmaku(xml.as_bytes()).is_err(), "{xml}");
+        }
+        assert!(parse_local_danmaku(&[0xff]).is_err());
     }
 }

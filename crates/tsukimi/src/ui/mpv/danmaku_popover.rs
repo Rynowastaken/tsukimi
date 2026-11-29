@@ -25,6 +25,7 @@ pub enum DanmakuPopoverStatus {
     Loading,
     NoMatching,
     ManualLoaded(usize, String),
+    LocalLoaded(usize, String),
     SecretNotExist,
     #[default]
     Idle,
@@ -35,7 +36,9 @@ pub enum DanmakuPopoverStatus {
 impl DanmakuPopoverStatus {
     pub fn title(&self) -> String {
         match self {
-            DanmakuPopoverStatus::Loaded(i, _) | DanmakuPopoverStatus::ManualLoaded(i, _) => {
+            DanmakuPopoverStatus::Loaded(i, _)
+            | DanmakuPopoverStatus::ManualLoaded(i, _)
+            | DanmakuPopoverStatus::LocalLoaded(i, _) => {
                 gettext("{count} Danmaku Loaded").replace("{count}", &i.to_string())
             }
             _ => gettext("Danmaku"),
@@ -47,7 +50,8 @@ impl DanmakuPopoverStatus {
             DanmakuPopoverStatus::Searching => gettext("Searching"),
             DanmakuPopoverStatus::Loading => gettext("Loading"),
             DanmakuPopoverStatus::Loaded(_, item_name)
-            | DanmakuPopoverStatus::ManualLoaded(_, item_name) => item_name.clone(),
+            | DanmakuPopoverStatus::ManualLoaded(_, item_name)
+            | DanmakuPopoverStatus::LocalLoaded(_, item_name) => item_name.clone(),
             DanmakuPopoverStatus::NoMatching => gettext("No danmaku found"),
             DanmakuPopoverStatus::SecretNotExist => {
                 gettext("This feature requires an official build")
@@ -64,6 +68,7 @@ impl DanmakuPopoverStatus {
             DanmakuPopoverStatus::ManualLoaded(..) => {
                 gettext("From 弹弹play开放弹幕网络 (Manually Matched)")
             }
+            DanmakuPopoverStatus::LocalLoaded(..) => gettext("From a local file"),
             _ => String::new(),
         }
     }
@@ -72,9 +77,9 @@ impl DanmakuPopoverStatus {
         match self {
             DanmakuPopoverStatus::Searching => "",
             DanmakuPopoverStatus::Loading => "",
-            DanmakuPopoverStatus::Loaded(..) | DanmakuPopoverStatus::ManualLoaded(..) => {
-                "check-round-outline-symbolic"
-            }
+            DanmakuPopoverStatus::Loaded(..)
+            | DanmakuPopoverStatus::ManualLoaded(..)
+            | DanmakuPopoverStatus::LocalLoaded(..) => "check-round-outline-symbolic",
             DanmakuPopoverStatus::NoMatching
             | DanmakuPopoverStatus::Idle
             | DanmakuPopoverStatus::Disabled => "minus-circle-outline-symbolic",
@@ -95,7 +100,9 @@ impl DanmakuPopoverStatus {
             DanmakuPopoverStatus::Searching => &["blink", "accent"],
             DanmakuPopoverStatus::Loading => &["blink"],
             DanmakuPopoverStatus::Loaded(..) => &["success"],
-            DanmakuPopoverStatus::ManualLoaded(..) => &["success"],
+            DanmakuPopoverStatus::ManualLoaded(..) | DanmakuPopoverStatus::LocalLoaded(..) => {
+                &["success"]
+            }
             DanmakuPopoverStatus::NoMatching => &["warning"],
             DanmakuPopoverStatus::SecretNotExist => &["error"],
             DanmakuPopoverStatus::Idle
@@ -131,6 +138,10 @@ pub mod imp {
         pub danmaku_status_icon: TemplateChild<gtk::Image>,
         #[template_child]
         pub manual_search_button: TemplateChild<adw::ButtonRow>,
+        #[template_child]
+        pub load_local_file_button: TemplateChild<adw::ButtonRow>,
+        #[template_child]
+        pub clear_local_file_button: TemplateChild<adw::ButtonRow>,
         #[template_child]
         pub danmaku_opacity_spin: TemplateChild<adw::SpinRow>,
         #[template_child]
@@ -192,9 +203,11 @@ pub mod imp {
 
         fn set_status(&self, status: DanmakuPopoverStatus) {
             // Controls are disabled by default, so update sensitivity even if the status is unchanged
-            let sensitive = status != DanmakuPopoverStatus::SecretNotExist;
-            self.danmaku_switch.set_sensitive(sensitive);
-            self.manual_search_button.set_sensitive(sensitive);
+            let local = matches!(&status, DanmakuPopoverStatus::LocalLoaded(..));
+            let can_search = DanmakuClient::instance().is_some();
+            self.danmaku_switch.set_sensitive(can_search || local);
+            self.manual_search_button.set_sensitive(can_search);
+            self.clear_local_file_button.set_visible(local);
 
             if self.status.replace(status.clone()) == status {
                 return;
@@ -294,6 +307,30 @@ impl DanmakuPopover {
             .bind_property("value", &danmakw, "shadow-offset")
             .flags(glib::BindingFlags::SYNC_CREATE)
             .build();
+    }
+
+    pub(super) fn enable(&self) {
+        self.imp().danmaku_switch.set_active(true);
+    }
+
+    #[template_callback]
+    fn on_load_local_file(&self) {
+        let imp = self.imp();
+        let button = imp.load_local_file_button.get();
+        if button.is_sensitive() && let Some(page) = imp.page.upgrade() {
+            button.set_sensitive(false);
+            glib::spawn_future_local(async move {
+                page.choose_local_danmaku().await;
+                button.set_sensitive(true);
+            });
+        }
+    }
+
+    #[template_callback]
+    fn on_clear_local_file(&self) {
+        if let Some(page) = self.imp().page.upgrade() {
+            page.clear_local_danmaku();
+        }
     }
 
     #[template_callback]
